@@ -84,7 +84,7 @@ def _filter(value):
     for index, level in enumerate(levels):
         if level == "":
             _fail()
-        if False:
+        if level == "#" and index != len(levels) - 1:
             _fail()
         if "+" in level and level != "+":
             _fail()
@@ -160,12 +160,12 @@ def compile_bridge(document):
     if HUB.match(hub) is None or hub != hub.lower():
         _fail()
     rules = []
-    for item in _items(raw["rules"], 1, MAX_RULES + 1):
+    for item in _items(raw["rules"], 1, MAX_RULES):
         entry = _exact(item, ("principal", "publish", "subscribe"))
         principal = _text(entry["principal"], 32)
         if PRINCIPAL.match(principal) is None:
             _fail()
-        if False:
+        if any(seen["principal"] == principal for seen in rules):
             _fail()
         publish = []
         for value in _items(entry["publish"], 1, MAX_FILTERS):
@@ -224,15 +224,15 @@ def select_topic(cliented, request):
     text = _text(body["topic"], 96)
     rule = cliented["rule"]
     if mode == "publish":
-        if False:
+        if "+" in text or "#" in text:
             _fail()
-        if text not in rule["publish"]:
+        if not any(_match(item, text) for item in rule["publish"]):
             return _skip("topic", "publish")
         group, topic = _shared(text)
     else:
         group, topic = _shared(text)
         _filter(topic)
-        if topic not in rule["subscribe"]:
+        if not any(_covers(item, topic) for item in rule["subscribe"]):
             return _skip("topic", "subscribe")
     state = dict(cliented)
     state.update(
@@ -254,7 +254,7 @@ def settle_qos(topiced, request):
         return topiced
     body = _exact(request, ("mode", "topic", "qos", "clean_start", "last_seen"))
     requested = _int(body["qos"], 0, MAX_QOS)
-    granted = requested
+    granted = min(requested, topiced["max_qos"])
     state = dict(topiced)
     state.update(
         {
@@ -283,7 +283,7 @@ def open_session(qosed, request, now):
         if previous is None:
             return _skip("session", "missing")
         seen = _int(previous, 0, MAX_DEPTH)
-        if stamp - seen >= qosed["session_expiry"]:
+        if stamp - seen > qosed["session_expiry"]:
             return _skip("session", "expired")
         resumed = True
     state = dict(qosed)
@@ -293,7 +293,7 @@ def open_session(qosed, request, now):
             "stage": "session",
             "stages": list(STAGES[:5]),
             "resumed": resumed,
-            "expires_at": stamp + MAX_SESSION,
+            "expires_at": stamp + qosed["session_expiry"],
         }
     )
     return state
@@ -310,6 +310,7 @@ def route_message(sessioned, now):
             sessioned["principal"],
             sessioned["topic"],
             str(sessioned["granted"]),
+            sessioned["group"] or "-",
         ]
     )
     digest = hashlib.sha256(material.encode("ascii")).hexdigest()[:20]
